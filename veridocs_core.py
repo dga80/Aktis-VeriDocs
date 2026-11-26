@@ -211,6 +211,7 @@ class ExcelManager:
                     if of_str.upper() in ("PTE", "PENDIENTE", "NONE", "-", ""):
                         continue
 
+                    compania = str(row[0]).strip() if len(row) > 0 and row[0] is not None else ""
                     pedido_odoo = str(row[4]).strip() if len(row) > 4 and row[4] is not None else ""
                     sb = str(row[6]).strip() if len(row) > 6 and row[6] is not None else ""
                     desc = str(row[8]).strip() if len(row) > 8 and row[8] is not None else ""
@@ -219,6 +220,7 @@ class ExcelManager:
 
                     orders.append({
                         "row": row_idx,
+                        "compania": compania,
                         "of": of_str,
                         "of_sanitized": sanitize_filename(of_str),
                         "pedido_odoo": pedido_odoo,
@@ -320,6 +322,8 @@ KNOWN_CLIENT_ALIASES = {
     "CELULOSAS DE ASTURIAS": "ENCE",
     "CEASA": "ENCE",
     "SCHNEIDER ELECTRIC SYSTEM": "SCHNEIDER SESI",
+    "PRODUCTOS ELECTRICOS": "PRODELEC",
+    "ELECNOR SISTEMAS": "ELECNOR",
 }
 
 SHORT_DOC_NAMES = {
@@ -562,7 +566,7 @@ def find_oficina_tecnica_project_path(
 
     alias_target = None
     for k_alias, v_alias in KNOWN_CLIENT_ALIASES.items():
-        if k_alias in clean_client.upper():
+        if norm_search_token(k_alias) in clean_compact:
             alias_target = v_alias
             break
 
@@ -856,7 +860,19 @@ def process_scanned_pdf(
             col_e = sanitize_filename(order_info.get("pedido_odoo", ""))
 
         col_i = sanitize_filename(raw_desc)
-        log(f"📋 Encontrada en Aktis: Pedido Odoo='{col_e}', Descripción='{col_i}', Cliente='{raw_client}'")
+        compania = (order_info.get("compania") or "").strip().upper()
+        if compania == "MES":
+            m_between = re.search(r'/([^/]+)/', sb_val)
+            if m_between:
+                first_col = sanitize_filename(m_between.group(1))
+            elif "AKO" in raw_client.upper():
+                m_ako = re.search(r'AKO-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)?', sb_val, re.IGNORECASE)
+                first_col = sanitize_filename(m_ako.group(0).upper() if m_ako else sb_val)
+            else:
+                first_col = sanitize_filename(sb_val)
+        else:
+            first_col = sanitize_filename(sb_val)
+        log(f"📋 Encontrada en Aktis: Compañía='{compania}', Pedido Odoo='{col_e}', Descripción='{col_i}', Cliente='{raw_client}'")
     else:
         of_str = best_of
         raw_desc = ""
@@ -867,6 +883,7 @@ def process_scanned_pdf(
         col_e = ""
         col_i = ""
         col_h = of_formatted
+        first_col = ""
         alert_warning = f"Aviso: La OF '{best_of}' no se encontró en el listado de pedidos en curso Aktis."
         log(f"⚠️ {alert_warning}", "warning")
         order_info = {
@@ -878,8 +895,9 @@ def process_scanned_pdf(
             "sb": ""
         }
 
-    # 3. Carpeta de destino de la OF
-    dest_dir = os.path.join(dest_base, col_h)
+    # 3. Carpeta de destino de la OF (Columna G; en MES el valor entre '/' y '/') - Columna I - Columna H
+    folder_name = " - ".join(p for p in (first_col, col_i, col_h) if p)
+    dest_dir = os.path.join(dest_base, folder_name)
     try:
         os.makedirs(to_windows_long_path(dest_dir), exist_ok=True)
     except Exception as e_mkdir:
